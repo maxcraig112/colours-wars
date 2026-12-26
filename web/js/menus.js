@@ -24,6 +24,10 @@ export function hostSettings() {
   return { size: DEFAULT_BOARD_SIZE, maxPlayers: 2, mode: "classic" };
 }
 
+export function localSettings() {
+  return { size: DEFAULT_BOARD_SIZE, players: 2, mode: "classic" };
+}
+
 /** The last bot picked in the lobby, so the next Add bot starts from it. */
 export function botChoice() {
   return { agentKey: "cell", depth: DEFAULT_SEARCH_DEPTH };
@@ -71,11 +75,38 @@ export function modeRow(ui, mode, y, enabled = true) {
   return MODES[ui.choice("Mode", MODES.map((m) => m.name), modeIndex(mode), y, enabled)].key;
 }
 
-/** Returns "host" or "join". */
+/** Returns "local" (everyone on this device) or "online". */
 export async function multiplayerMenu(ui) {
   for (;;) {
     ui.begin();
     ui.title("Multiplayer", 150);
+    if (ui.button("Local play", [CENTRE_X, 270], 260, 48, true, true)) return "local";
+    if (ui.button("Online play", [CENTRE_X, 334], 260, 48, true, true)) return "online";
+    ui.text("Local play passes one device between players", ui.smallFont, theme.MUTED_TEXT, [CENTRE_X, 400]);
+    if (ui.button("Back", [CENTRE_X, 470], 200)) throw new LeaveGame();
+    await ui.end();
+  }
+}
+
+export async function localSetup(ui, settings) {
+  for (;;) {
+    ui.begin();
+    ui.title("Local play");
+    settings.players = ui.stepper("Players", settings.players, protocol.MIN_PLAYERS, protocol.MAX_PLAYERS, 200);
+    settings.size = ui.stepper("Grid size", settings.size, MIN_SIZE, MAX_SIZE, 270, sizeLabel(settings.size));
+    settings.mode = modeRow(ui, settings.mode, 340);
+    ui.wrapped(MODES[modeIndex(settings.mode)].description, ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 400);
+    if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
+    if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, true, true)) return settings;
+    await ui.end();
+  }
+}
+
+/** Returns "host" or "join". */
+export async function onlineMenu(ui) {
+  for (;;) {
+    ui.begin();
+    ui.title("Online play", 150);
     if (ui.button("Host a game", [CENTRE_X, 270], 260, 48, true, true)) return "host";
     if (ui.button("Join a game", [CENTRE_X, 334], 260, 48, true, true)) return "join";
     if (ui.button("Back", [CENTRE_X, 470], 200)) throw new LeaveGame();

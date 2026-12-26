@@ -1,4 +1,4 @@
-/** The app: main menu -> singleplayer or online multiplayer, back to the menu after each. */
+/** The app: main menu -> singleplayer, or multiplayer (local on one device, or online), back to the menu after each. */
 import { getEntry } from "./agents.js";
 import { AttractMode } from "./attract.js";
 import { connect } from "./connection.js";
@@ -38,6 +38,13 @@ export function buildSingleplayer(settings) {
   return shuffled(players);
 }
 
+/** Every seat is a human taking turns on this device, in a random turn order each game. */
+export function buildLocal(settings) {
+  const players = [];
+  for (let id = 1; id <= settings.players; id++) players.push(makePlayer(id, ...seat(id), "human"));
+  return shuffled(players);
+}
+
 /** Players from parsed specs ({ kind, depth }), as given in the ?players= line-up. */
 export function buildFromSpecs(specs) {
   return specs.map((spec, i) =>
@@ -66,16 +73,34 @@ async function singleplayer(ui, settings) {
   await playGames(new GameView(ui.screen), () => buildSingleplayer(settings), settings.size, settings.mode);
 }
 
-async function multiplayer(ui, host, botChoice) {
-  const choice = await menus.multiplayerMenu(ui);
-  let path;
+async function onlineSetup(ui, host) {
+  const choice = await menus.onlineMenu(ui);
   if (choice === "host") {
     const settings = await menus.hostSetup(ui, host);
-    path = protocol.hostPath(settings.size, settings.maxPlayers, settings.mode);
-  } else {
-    path = protocol.joinPath(await menus.joinSetup(ui));
+    return protocol.hostPath(settings.size, settings.maxPlayers, settings.mode);
   }
-  await runRoom(ui, connect(path), botChoice);
+  return protocol.joinPath(await menus.joinSetup(ui));
+}
+
+/** Local or online. Back on a setup screen returns to this choice; Back here returns to the main menu. */
+async function multiplayer(ui, host, local, botChoice) {
+  for (;;) {
+    const kind = await menus.multiplayerMenu(ui);
+    let path = null;
+    try {
+      if (kind === "local") await menus.localSetup(ui, local);
+      else path = await onlineSetup(ui, host);
+    } catch (error) {
+      if (error instanceof LeaveGame) continue;
+      throw error;
+    }
+    if (kind === "local") {
+      await playGames(new GameView(ui.screen), () => buildLocal(local), local.size, local.mode);
+    } else {
+      await runRoom(ui, connect(path), botChoice);
+    }
+    return;
+  }
 }
 
 /** ?join=ABCD (an invite link) goes straight into that room; afterwards the menu opens as usual. */
@@ -92,13 +117,14 @@ export async function runApp(screen) {
   const ui = new Ui(screen);
   const single = menus.singleplayerSettings();
   const host = menus.hostSettings();
+  const local = menus.localSettings();
   const botChoice = menus.botChoice();
   const attract = new AttractMode();
   for (;;) {
     const choice = await menus.mainMenu(ui, attract);
     try {
       if (choice === "single") await singleplayer(ui, single);
-      else await multiplayer(ui, host, botChoice);
+      else await multiplayer(ui, host, local, botChoice);
     } catch (error) {
       if (!(error instanceof LeaveGame)) throw error; // Back / Esc / Exit: return to the main menu
     }

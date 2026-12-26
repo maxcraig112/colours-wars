@@ -1,7 +1,7 @@
 /**
  * Colour Wars in the browser.
  *
- *   index.html                              the menu (singleplayer / online multiplayer)
+ *   index.html                              the menu (singleplayer / local or online multiplayer)
  *   index.html?players=human,cell:5         skip the menu and play a line-up (2-4 of: human, random, greedy,
  *   index.html?players=cell:5,orb:3&size=8    cell[:depth], orb[:depth]); size is the board width, 4-10
  *   index.html?join=ABCD                    an invite link: go straight into room ABCD
