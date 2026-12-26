@@ -29,8 +29,10 @@ npx wrangler dev
 
 ## Deploying
 
-This repo has no deploy pipeline of its own. The [maxcraig112.github.io](https://github.com/maxcraig112/maxcraig112.github.io)
-deploy workflow clones it, copies `web/` into the site at `/games/colour-wars/`, and deploys `relay/` with wrangler.
+The [maxcraig112.github.io](https://github.com/maxcraig112/maxcraig112.github.io) deploy workflow clones this repo,
+copies `web/` into the site at `/games/colour-wars/`, and deploys `relay/` with wrangler. Pushing a change under
+`web/` or `relay/` to main starts that deploy (`.github/workflows/deploy-site.yml`, which needs the
+`SITE_DEPLOY_TOKEN` secret).
 The relay's hostname (`colour-wars-relay.maxcraig.me`) is managed by Terraform in that repo's `infra/`.
 
 ## How to play
