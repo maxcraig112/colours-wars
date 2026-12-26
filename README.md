@@ -1,5 +1,7 @@
 # colours-wars
 
+![Colour Wars](web/preview.png)
+
 Hosted version of "2 Player Games" Colour Wars, with online multiplayer and extra game modes. Play it at
 [maxcraig.me/games/colour-wars](https://maxcraig.me/games/colour-wars/).
 
