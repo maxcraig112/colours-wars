@@ -3,7 +3,8 @@
  * plus the input queue the screens read each frame and the frame clock. Drawing outside 0..WIDTH / 0..HEIGHT lands
  * in the margins; screen.view is the whole visible area in logical pixels (for full-window backgrounds).
  *
- * Events: { type: "click", x, y } in logical pixels, or { type: "key", key, char } (char is a typed character or "").
+ * Events: { type: "click", x, y } or { type: "rightclick", x, y } in logical pixels, or { type: "key", key, char }
+ * (char is a typed character or "").
  */
 import { unlock as unlockSound } from "./sound.js";
 import * as theme from "./theme.js";
@@ -41,7 +42,12 @@ export class Screen {
     canvas.addEventListener("pointerleave", (event) => {
       if (event.pointerType === "mouse") this.mouse = { x: -1, y: -1 };
     });
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("pointerdown", (event) => {
+      if (event.button === 2) {
+        this.events.push({ type: "rightclick", ...toLogical(event) });
+        return;
+      }
       if (event.button !== 0) return;
       unlockSound(); // browsers allow audio only after a user gesture
       const point = toLogical(event);

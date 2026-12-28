@@ -53,19 +53,25 @@ const DOT_LAYOUTS = {
   ],
 };
 
-/** Fits an n x n board into the fixed window: tiles shrink as the board grows (4x4 up to 10x10). */
+/**
+ * Fits a rows x cols board into the fixed window: tiles shrink as the board grows (4x4 up to 10x10 in games, any
+ * shape in Testing). size is the number of rows.
+ */
 export class Layout {
-  constructor(size) {
+  constructor(size, cols = size) {
     this.size = size;
-    const unit = theme.BOARD_AREA / (size + (size - 1) * theme.TILE_GAP_RATIO);
+    this.cols = cols;
+    const unit = theme.BOARD_AREA / (Math.max(size, cols) + (Math.max(size, cols) - 1) * theme.TILE_GAP_RATIO);
     this.tile = Math.min(theme.MAX_TILE_SIZE, Math.floor(unit));
-    this.gap = Math.max(3, Math.round(this.tile * theme.TILE_GAP_RATIO));
-    this.radius = Math.max(4, Math.round(this.tile * theme.TILE_RADIUS_RATIO));
-    this.boardPx = size * this.tile + (size - 1) * this.gap;
+    this.gap = Math.max(gapFloor(this.tile), Math.round(this.tile * theme.TILE_GAP_RATIO));
+    this.radius = Math.max(Math.min(4, this.tile / 4), Math.round(this.tile * theme.TILE_RADIUS_RATIO));
+    this.boardW = cols * this.tile + (cols - 1) * this.gap;
+    this.boardH = size * this.tile + (size - 1) * this.gap;
+    this.boardPx = this.boardH;
     this.width = theme.WIDTH;
     this.height = theme.HEIGHT;
-    this.left = Math.floor((this.width - this.boardPx) / 2);
-    this.top = Math.floor((this.height - this.boardPx) / 2);
+    this.left = Math.floor((this.width - this.boardW) / 2);
+    this.top = Math.floor((this.height - this.boardH) / 2);
     this.pitch = this.tile + this.gap;
   }
 
@@ -84,7 +90,7 @@ export class Layout {
     const row = Math.floor((y - this.top) / this.pitch);
     const remX = x - this.left - col * this.pitch;
     const remY = y - this.top - row * this.pitch;
-    if (row >= 0 && row < this.size && col >= 0 && col < this.size && remX < this.tile && remY < this.tile) {
+    if (row >= 0 && row < this.size && col >= 0 && col < this.cols && remX < this.tile && remY < this.tile) {
       return [row, col];
     }
     return null;
@@ -107,6 +113,11 @@ export class Layout {
   }
 }
 
+/** The smallest gap between tiles: 3px, less on very dense Testing boards. */
+function gapFloor(tile) {
+  return Math.min(3, Math.max(1, Math.floor(tile / 6)));
+}
+
 export class Renderer {
   constructor(layout) {
     this.layout = layout;
@@ -125,19 +136,19 @@ export class Renderer {
    */
   draw(ctx, owners, dots, phase, t, highlightId, hover, scores, winner, status = null, hint = "click to play again",
     muted = false) {
-    const { size } = this.layout;
+    const { size: rows, cols } = this.layout;
     fillBackground(ctx, theme.BACKGROUND);
     const scales = phase ? phase.scales(t) : new Map();
 
-    for (let row = 0; row < size; row++) {
-      for (let col = 0; col < size; col++) this.drawTile(ctx, row, col, owners[row * size + col], highlightId, hover);
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) this.drawTile(ctx, row, col, owners[row * cols + col], highlightId, hover);
     }
-    for (let row = 0; row < size; row++) {
-      for (let col = 0; col < size; col++) {
-        const owner = owners[row * size + col];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const owner = owners[row * cols + col];
         if (owner) {
           const [x, y] = this.layout.cellCentre(row, col);
-          this.drawPiece(ctx, x, y, owner, dots[row * size + col], scaleAt(scales, row, col));
+          this.drawPiece(ctx, x, y, owner, dots[row * cols + col], scaleAt(scales, row, col));
         }
       }
     }
@@ -157,7 +168,7 @@ export class Renderer {
 
   drawTile(ctx, row, col, owner, highlightId, hover) {
     const rect = this.layout.cellRect(row, col);
-    if (this.blocked?.[row * this.layout.size + col]) {
+    if (this.blocked?.[row * this.layout.cols + col]) {
       // a blocked tile: a darker, sunken stone
       fillRoundRect(ctx, rect, this.layout.radius, theme.BLOCKED);
       const inset = rect.w * 0.18;
@@ -206,9 +217,13 @@ export class Renderer {
     });
     const total = labels.reduce((sum, l) => sum + 2 * dot + gap + l.nameW + l.countW, 0) + spacing * (labels.length - 1);
     let x = (theme.WIDTH - total) / 2;
-    const { top, boardPx, height } = this.layout;
-    const y = top + boardPx + (height - top - boardPx) / 2;
+    const { top, boardH, height } = this.layout;
+    const y = top + boardH + (height - top - boardH) / 2;
+    this.scoreRects = []; // [{ id, rect }]: where each player's entry was drawn, for Testing's colour picker
     for (const l of labels) {
+      const rect = { x: x - 8, y: y - 16, w: 2 * dot + gap + l.nameW + l.countW + 16, h: 32 };
+      this.scoreRects.push({ id: l.id, rect });
+      if (l.id === this.selectedId) strokeRoundRect(ctx, rect, theme.BUTTON_RADIUS, this.colourOf(l.id), 3);
       fillCircle(ctx, x + dot, y, dot, this.colourOf(l.id));
       x += 2 * dot + gap;
       if (l.short) {

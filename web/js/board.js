@@ -1,4 +1,13 @@
-import { CRITICAL_MASS, DEFAULT_SIZE, EMPTY, MAX_CHAIN_WAVES, MAX_SIZE, MIN_SIZE, STARTING_DOTS } from "./constants.js";
+import {
+  CRITICAL_MASS,
+  DEFAULT_SIZE,
+  EMPTY,
+  MAX_CHAIN_WAVES,
+  MAX_DOTS,
+  MAX_SIZE,
+  MIN_SIZE,
+  STARTING_DOTS,
+} from "./constants.js";
 
 /** Neighbour index lists per board shape, computed once: neighbours.get("rowsxcols")[index] -> [indices]. */
 const NEIGHBOURS = new Map();
@@ -165,13 +174,15 @@ export class Board {
     this.owners[i] = EMPTY;
     for (const j of this.neighbours[i]) {
       this.owners[j] = playerId;
-      this.dots[j] += spread;
+      this.dots[j] = Math.min(this.dots[j] + spread, MAX_DOTS);
     }
   }
 
   /**
    * Bursts critical cells in waves until stable. Every cell that is critical at the start of a wave bursts in that
    * wave, in row-major order. When recordFrames is set, each wave is kept in lastFrames.
+   * playerId null: each cell bursts in its own owner's colour (a Testing board, where several players' cells can be
+   * critical at once); it stops early once a single colour is left.
    */
   resolveExplosions(playerId) {
     this.lastFrames = this.recordFrames ? [this.snapshot([])] : [];
@@ -180,9 +191,9 @@ export class Board {
       const critical = [];
       for (let i = 0; i < this.dots.length; i++) if (this.dots[i] >= CRITICAL_MASS) critical.push(i);
       if (critical.length === 0) break;
-      for (const i of critical) this.explode(i, playerId);
+      for (const i of critical) this.explode(i, playerId ?? this.owners[i]);
       explosions += critical.length;
-      const finished = this.onlyOwner(playerId);
+      const finished = playerId === null ? this.ownersPresent().size === 1 : this.onlyOwner(playerId);
       if (finished) {
         for (let i = 0; i < this.dots.length; i++) {
           if (this.dots[i] > CRITICAL_MASS - 1) this.dots[i] = CRITICAL_MASS - 1;

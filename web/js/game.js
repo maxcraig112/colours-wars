@@ -28,11 +28,12 @@ export function requiresInput(player) {
  *   - A player who has placed and then owns no tiles is eliminated; the last one standing wins.
  */
 export class Game {
-  constructor(players, boardSize = DEFAULT_SIZE) {
+  /** cols: the board's width, for a rows x cols board (Testing); leave it out for the usual square board. */
+  constructor(players, boardSize = DEFAULT_SIZE, cols = null) {
     if (players.length < 2) throw new RangeError("Colour Wars needs at least two players");
     if (new Set(players.map((p) => p.id)).size !== players.length) throw new RangeError("player ids must be unique");
     this.players = players;
-    this.board = new Board(boardSize);
+    this.board = new Board(boardSize, cols);
     this.currentIndex = 0;
     this.turn = 0;
     this.winnerIndex = -1;
@@ -191,6 +192,7 @@ export class Game {
     return {
       players: this.players,
       size: this.board.size,
+      cols: this.board.cols,
       owners: Array.from(this.board.owners),
       dots: Array.from(this.board.dots),
       currentIndex: this.currentIndex,
@@ -204,7 +206,7 @@ export class Game {
   }
 
   static fromJSON(data) {
-    const game = new Game(data.players, data.size);
+    const game = new Game(data.players, data.size, data.cols !== data.size ? data.cols ?? null : null);
     if (data.blocked?.length) game.board.setBlocked(data.blocked);
     game.board.owners.set(data.owners);
     game.board.dots.set(data.dots);

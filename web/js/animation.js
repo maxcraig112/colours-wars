@@ -61,19 +61,23 @@ function neighbours([r, c], rows, cols) {
 
 /**
  * Animation phases for one move. cols: the board's width, only needed for a non-square board. blocked: the board's
- * blocked cells (Obstacles mode), which bursts don't send pieces to.
+ * blocked cells (Obstacles mode), which bursts don't send pieces to. move / playerId null: bursts only, each piece
+ * flying in the colour of the cell it burst from (a Testing board starting up).
  */
 export function buildMovePhases(frames, move, playerId, placed, cols = null, blocked = null) {
   const first = frames[0];
   const size = cols ?? Math.round(Math.sqrt(first.owners.length));
   const rows = first.owners.length / size;
-  const tapped = [move];
-  const phases = [
-    new Phase(theme.POP_DURATION, first.owners, first.dots, placed ? { growing: tapped } : { popping: tapped }),
-  ];
-  const tappedDots = first.dots[move[0] * size + move[1]];
-  if (placed) phases[0].sound = { kind: "place" };
-  else if (tappedDots < CRITICAL_MASS) phases[0].sound = { kind: "level", dots: tappedDots };
+  const phases = [];
+  if (move) {
+    const tapped = [move];
+    phases.push(
+      new Phase(theme.POP_DURATION, first.owners, first.dots, placed ? { growing: tapped } : { popping: tapped }),
+    );
+    const tappedDots = first.dots[move[0] * size + move[1]];
+    if (placed) phases[0].sound = { kind: "place" };
+    else if (tappedDots < CRITICAL_MASS) phases[0].sound = { kind: "level", dots: tappedDots };
+  }
   let wave = 0;
 
   let previous = first;
@@ -92,7 +96,7 @@ export function buildMovePhases(frames, move, playerId, placed, cols = null, blo
       const spread = previous.dots[b[0] * size + b[1]] - (CRITICAL_MASS - 1);
       for (const n of neighbours(b, rows, size)) {
         if (blocked && blocked[n[0] * size + n[1]]) continue;
-        projectiles.push({ start: b, end: n, owner: playerId, dots: spread });
+        projectiles.push({ start: b, end: n, owner: playerId ?? previous.owners[b[0] * size + b[1]], dots: spread });
       }
     }
     const fly = new Phase(theme.FLY_DURATION, midOwners, midDots, { projectiles });
@@ -108,6 +112,23 @@ export function buildMovePhases(frames, move, playerId, placed, cols = null, blo
     }
     phases.push(new Phase(theme.LAND_DURATION, frame.owners, frame.dots, { popping, growing: appearing }));
     previous = frame;
+  }
+  return phases;
+}
+
+/**
+ * Shortens the phases of a long chain so it can be watched to the end: the first few waves play at normal speed,
+ * then each wave plays faster, down to a twelfth of the time. Changes the phases in place and returns them.
+ */
+export function speedUpLongChains(phases, fullSpeedWaves = 5) {
+  let wave = 0;
+  let factor = 1;
+  for (const phase of phases) {
+    if (phase.swelling.length) {
+      factor = Math.max(1 / 12, 1 / (1 + Math.max(0, wave - fullSpeedWaves) / fullSpeedWaves));
+      wave += 1;
+    }
+    phase.duration *= factor;
   }
   return phases;
 }

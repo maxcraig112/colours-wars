@@ -2,7 +2,7 @@
  * The board view: draws the game with dot pops and burst animations and collects clicks.
  * Every method that draws is async and runs frame by frame. The Exit button or Esc throws LeaveGame.
  */
-import { Animator, buildMovePhases } from "./animation.js";
+import { Animator, buildMovePhases, speedUpLongChains } from "./animation.js";
 import { chooseBotMove } from "./bots.js";
 import { Layout, Renderer } from "./renderer.js";
 import { LeaveGame } from "./screen.js";
@@ -23,11 +23,15 @@ export class GameView {
     this.status = null;
     this.resultHint = "click to play again";
     this.soundedPhase = null; // the last animation phase whose sound was played
+    // Optional extras drawn on top of each frame (Testing's buttons):
+    //   { draw(ctx), hovered(x, y) -> bool, click(x, y) -> true if it used the click (it may throw, like Exit) }
+    this.overlay = null;
+    this.fastChains = false; // Testing: long chains speed up instead of playing every wave at full length
   }
 
   start(game) {
-    if (!this.layout || this.layout.size !== game.board.size) {
-      this.layout = new Layout(game.board.size);
+    if (!this.layout || this.layout.size !== game.board.size || this.layout.cols !== game.board.cols) {
+      this.layout = new Layout(game.board.size, game.board.cols);
       this.renderer = new Renderer(this.layout);
     }
     this.animator = new Animator(game.board.owners, game.board.dots);
@@ -48,9 +52,9 @@ export class GameView {
   async animateMove(game, record) {
     this.highlightId = record.playerId;
     this.hover = null;
-    this.animator.play(
-      buildMovePhases(record.frames, record.move, record.playerId, record.placement, null, record.blocked),
-    );
+    const phases =
+      buildMovePhases(record.frames, record.move, record.playerId, record.placement, game.board.cols, record.blocked);
+    this.animator.play(this.fastChains ? speedUpLongChains(phases) : phases);
     while (this.animator.busy()) await this.tick(game);
   }
 
@@ -117,13 +121,15 @@ export class GameView {
         sound.toggleMuted();
         continue;
       }
+      if (event.type === "click" && this.overlay?.click(event.x, event.y)) continue;
       events.push(event);
     }
 
     const { x, y } = screen.mouse;
     const cell = this.layout.cellAt(x, y);
     this.hover = hoverable && cell && hoverable.has(cellKey(cell)) ? cell : null;
-    screen.setCursor(Boolean(this.hover) || this.layout.overExit(x, y) || this.layout.overSound(x, y));
+    screen.setCursor(Boolean(this.hover) || this.layout.overExit(x, y) || this.layout.overSound(x, y) ||
+      Boolean(this.overlay?.hovered(x, y)));
 
     const [owners, dots] = this.animator.displayState();
     const [phase, t] = this.animator.current();
@@ -140,6 +146,7 @@ export class GameView {
     }
     this.renderer.draw(screen.ctx, owners, dots, phase, t, this.highlightId, this.hover, scores, this.winnerBanner,
       this.status, this.resultHint, sound.isMuted());
+    this.overlay?.draw(screen.ctx);
     const dt = await screen.nextFrame();
     this.animator.update(dt);
     return returnDt ? dt : events;

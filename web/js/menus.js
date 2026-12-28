@@ -3,7 +3,7 @@ import { allEntries } from "./agents.js";
 import { MAX_SIZE, MIN_SIZE } from "./constants.js";
 import { MODES, modeIndex } from "./modes.js";
 import * as protocol from "./protocol.js";
-import { LeaveGame, centredRect, strokeRoundRect } from "./screen.js";
+import { LeaveGame, centredRect, contains, strokeRoundRect } from "./screen.js";
 import * as theme from "./theme.js";
 import { TextBox } from "./ui.js";
 
@@ -33,12 +33,15 @@ export function botChoice() {
   return { agentKey: "cell", depth: DEFAULT_SEARCH_DEPTH };
 }
 
-/** Returns "single" or "multi". `attract` (optional) draws the bots' game behind the menu. */
+/** Returns "single", "multi" or "testing". `attract` (optional) draws the bots' game behind the menu. */
 export async function mainMenu(ui, attract = null) {
   for (;;) {
     ui.begin({ backOnEscape: false });
     attract?.draw(ui.ctx, ui.screen.view);
-    ui.text("Colour Wars", ui.titleFont, theme.TEXT, [CENTRE_X, 190]);
+    const title = ui.text("Colour Wars", ui.titleFont, theme.TEXT, [CENTRE_X, 190]);
+    // a hidden way into Testing: click the C of the title
+    const c = { x: title.x, y: title.y, w: ui.textWidth("C", ui.titleFont), h: title.h };
+    if (ui.clicks.some((click) => contains(c, click.x, click.y))) return "testing";
     if (ui.button("Singleplayer", [CENTRE_X, 300], 260, 48, true, true)) return "single";
     if (ui.button("Multiplayer", [CENTRE_X, 364], 260, 48, true, true)) return "multi";
     await ui.end();
@@ -98,6 +101,54 @@ export async function localSetup(ui, settings) {
     ui.wrapped(MODES[modeIndex(settings.mode)].description, ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 400);
     if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
     if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, true, true)) return settings;
+    await ui.end();
+  }
+}
+
+export const TESTING_MIN_SIDE = 1;
+export const TESTING_MAX_SIDE = 30;
+
+/** Testing: set up a board by hand, then play it out. The grid is any rows x columns, typed in. */
+export async function testingSetup(ui, settings) {
+  const boxes = [
+    new TextBox(2, { value: String(settings.rows) }),
+    new TextBox(2, { value: String(settings.cols) }),
+  ];
+  let focused = 0;
+  const side = (box) => (/^\d+$/.test(box.value) ? Number(box.value) : NaN);
+  for (;;) {
+    ui.begin({ keyboard: true });
+    ui.title("Testing");
+    settings.players = ui.stepper("Players", settings.players, protocol.MIN_PLAYERS, protocol.MAX_PLAYERS, 180);
+
+    ui.text("Grid size", ui.bodyFont, theme.TEXT, [CENTRE_X - 130, 250]);
+    const rects = [centredRect(CENTRE_X + 72, 250, 80, 44), centredRect(CENTRE_X + 178, 250, 80, 44)];
+    rects.forEach((rect, i) => {
+      if (ui.clicks.some((c) => contains(rect, c.x, c.y))) focused = i;
+      if (contains(rect, ui.mouse.x, ui.mouse.y)) ui.hand = true;
+    });
+    const submitted = boxes[focused].handle(ui.events, "0123456789");
+    rects.forEach((rect, i) => {
+      strokeRoundRect(ui.ctx, rect, theme.BUTTON_RADIUS, i === focused ? theme.TEXT : theme.DISABLED, 2);
+      const caret = i === focused && Math.floor(performance.now() / 530) % 2 === 0 ? "|" : "";
+      ui.text(boxes[i].value + caret, ui.buttonFont, theme.TEXT, [rect.x + rect.w / 2, rect.y + rect.h / 2]);
+    });
+    ui.text("x", ui.buttonFont, theme.MUTED_TEXT, [CENTRE_X + 125, 250]);
+    const [rows, cols] = boxes.map(side);
+    const valid = [rows, cols].every((n) => n >= TESTING_MIN_SIDE && n <= TESTING_MAX_SIDE);
+    ui.text(valid ? "rows x columns" : `each side ${TESTING_MIN_SIDE} to ${TESTING_MAX_SIDE}`, ui.smallFont,
+      theme.MUTED_TEXT, [CENTRE_X + 125, 284]);
+
+    settings.mode = modeRow(ui, settings.mode, 330);
+    ui.wrapped("Pick a colour under the board, click a tile to add a dot and right-click to take one away. " +
+      "Play starts the game from there, with the picked colour moving first.",
+    ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 440);
+    if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
+    if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, valid, true) || (submitted && valid)) {
+      settings.rows = rows;
+      settings.cols = cols;
+      return settings;
+    }
     await ui.end();
   }
 }

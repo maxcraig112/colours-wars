@@ -1,4 +1,7 @@
-/** The app: main menu -> singleplayer, or multiplayer (local on one device, or online), back to the menu after each. */
+/**
+ * The app: main menu -> singleplayer, multiplayer (local on one device, or online) or testing (a hand-made board),
+ * back to the menu after each.
+ */
 import { getEntry } from "./agents.js";
 import { AttractMode } from "./attract.js";
 import { connect } from "./connection.js";
@@ -9,6 +12,7 @@ import * as menus from "./menus.js";
 import { runRoom } from "./online.js";
 import { applyMode, newSeed } from "./modes.js";
 import { savedName } from "./profile.js";
+import { runTesting, testingSettings } from "./testing.js";
 import * as protocol from "./protocol.js";
 import { LeaveGame } from "./screen.js";
 import { Ui, messageScreen } from "./ui.js";
@@ -119,11 +123,13 @@ export async function runApp(screen) {
   const host = menus.hostSettings();
   const local = menus.localSettings();
   const botChoice = menus.botChoice();
+  const testing = testingSettings();
   const attract = new AttractMode();
   for (;;) {
     const choice = await menus.mainMenu(ui, attract);
     try {
       if (choice === "single") await singleplayer(ui, single);
+      else if (choice === "testing") await runTesting(ui.screen, await menus.testingSetup(ui, testing));
       else await multiplayer(ui, host, local, botChoice);
     } catch (error) {
       if (!(error instanceof LeaveGame)) throw error; // Back / Esc / Exit: return to the main menu
