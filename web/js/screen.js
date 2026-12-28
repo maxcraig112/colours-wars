@@ -24,6 +24,8 @@ export class Screen {
     this.scale = 1;
     this.offset = { x: 0, y: 0 }; // CSS pixels from the canvas corner to the game area
     this.view = { x: 0, y: 0, w: theme.WIDTH, h: theme.HEIGHT };
+    this.leftPanel = 0; // logical pixels kept free left of the game window (the Stats panel), drawn at negative x
+    this.rightPanel = 0; // and right of it (the Powerups panel), drawn past WIDTH
     this.lastTime = null;
     // Copy buttons drawn in the last frame: [{ rect, text, onCopy }]. Browsers only allow clipboard writes inside
     // the click handler itself, so the copy happens in pointerdown rather than when the frame reads the click.
@@ -88,13 +90,27 @@ export class Screen {
     window.addEventListener("resize", () => this.resize());
   }
 
+  /** Keeps `width` logical pixels free left of the game window (0 for none): the whole thing is scaled to fit. */
+  setLeftPanel(width) {
+    if (width === this.leftPanel) return;
+    this.leftPanel = width;
+    this.resize();
+  }
+
+  setRightPanel(width) {
+    if (width === this.rightPanel) return;
+    this.rightPanel = width;
+    this.resize();
+  }
+
   resize() {
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const scale = Math.min(width / theme.WIDTH, height / theme.HEIGHT);
+    const totalW = theme.WIDTH + this.leftPanel + this.rightPanel;
+    const scale = Math.min(width / totalW, height / theme.HEIGHT);
     const dpr = window.devicePixelRatio || 1;
     this.scale = scale;
-    this.offset = { x: (width - theme.WIDTH * scale) / 2, y: (height - theme.HEIGHT * scale) / 2 };
+    this.offset = { x: (width - totalW * scale) / 2 + this.leftPanel * scale, y: (height - theme.HEIGHT * scale) / 2 };
     this.view = { x: -this.offset.x / scale, y: -this.offset.y / scale, w: width / scale, h: height / scale };
     this.canvas.style.width = `${width}px`;
     this.canvas.style.height = `${height}px`;

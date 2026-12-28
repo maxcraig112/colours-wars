@@ -15,7 +15,8 @@ const key = (row, col) => row * 100 + col;
 
 /** One timed step: the board to draw plus per-cell scale overrides (keyed row * 100 + col) and flying pieces. */
 export class Phase {
-  constructor(duration, owners, dots, { popping = [], growing = [], swelling = [], projectiles = [] } = {}) {
+  constructor(duration, owners, dots,
+    { popping = [], growing = [], swelling = [], projectiles = [], flashing = [], shockwaves = [], fading = [] } = {}) {
     this.duration = duration;
     this.owners = owners;
     this.dots = dots;
@@ -23,6 +24,9 @@ export class Phase {
     this.growing = growing;
     this.swelling = swelling;
     this.projectiles = projectiles;
+    this.flashing = flashing; // [[row, col]]: lit fuses, blinking white faster and faster
+    this.shockwaves = shockwaves; // [[row, col, owner]]: a fuse's blast ring
+    this.fading = fading; // [[row, col]]: decaying 1s, grey and shrinking away
     this.sound = null; // played when the phase starts: { kind: "place" } | { kind: "level", dots } | { kind: "pop", combo, count }
   }
 
@@ -31,7 +35,27 @@ export class Phase {
     for (const [r, c] of this.popping) scales.set(key(r, c), bump(t, 0.22));
     for (const [r, c] of this.growing) scales.set(key(r, c), Math.max(0, easeOutBack(t)));
     for (const [r, c] of this.swelling) scales.set(key(r, c), 1 + 0.25 * easeOutCubic(t));
+    for (const [r, c] of this.flashing) scales.set(key(r, c), 1 + 0.14 * t + 0.04 * Math.sin(t * 60));
+    for (const [r, c] of this.fading) scales.set(key(r, c), t < 0.3 ? 1 : 1 - easeOutCubic((t - 0.3) / 0.7));
     return scales;
+  }
+
+  /** Keys of the decaying cells, drawn grey. */
+  fadingKeys() {
+    return this.fading.length ? new Set(this.fading.map(([r, c]) => key(r, c))) : null;
+  }
+
+  /** Keys (row * 100 + col) of the lit fuses showing white at t: the blinks come faster as t nears 1. */
+  flashOn(t) {
+    if (!this.flashing.length || !fuseFlashOn(t)) return null;
+    return new Set(this.flashing.map(([r, c]) => key(r, c)));
+  }
+
+  /** [row, col, owner, progress 0..1] for each blast ring at t (they only last the first part of the phase). */
+  rings(t) {
+    const progress = Math.min(1, (t * this.duration) / theme.SHOCKWAVE_DURATION);
+    if (!this.shockwaves.length || progress >= 1) return [];
+    return this.shockwaves.map(([r, c, owner]) => [r, c, owner, progress]);
   }
 
   /** [row, col, owner, dots] for each flying piece, with fractional row / col. */
@@ -45,6 +69,18 @@ export class Phase {
     ]);
   }
 }
+
+/** Whether a fuse shows white at t (0..1 through the flash): ten blinks that speed up, ending on white. */
+export function fuseFlashOn(t) {
+  return Math.floor(10 * t * t) % 2 === 1 || t > 0.97;
+}
+
+/** The times (0..1 through the flash) each white blink starts, for the beeps. */
+export function fuseFlashTimes() {
+  return [1, 3, 5, 7, 9].map((n) => Math.sqrt(n / 10));
+}
+
+export const cellKey = key;
 
 export function scaleAt(scales, row, col) {
   return scales.get(key(row, col)) ?? 1;
@@ -114,6 +150,33 @@ export function buildMovePhases(frames, move, playerId, placed, cols = null, blo
     previous = frame;
   }
   return phases;
+}
+
+/**
+ * Animation phases for a Fuse burst: the lit 3s flash, then burst with a blast ring and a boom in place of the first
+ * pop. cells: the lit cells. The rest is buildMovePhases' chain.
+ */
+export function buildFusePhases(frames, cells, playerId, cols = null, blocked = null) {
+  const first = frames[0];
+  const size = cols ?? Math.round(Math.sqrt(first.owners.length));
+  const dots = first.dots.slice();
+  for (const [r, c] of cells) dots[r * size + c] = CRITICAL_MASS - 1; // still 3 while it flashes
+  const flash = new Phase(theme.FUSE_FLASH_DURATION, first.owners, dots, { flashing: cells });
+  flash.sound = { kind: "fuse", duration: theme.FUSE_FLASH_DURATION };
+  const rest = buildMovePhases(frames, null, playerId, false, cols, blocked);
+  const blast = rest.find((p) => p.sound?.kind === "pop");
+  if (blast) {
+    blast.sound = { kind: "boom", count: cells.length };
+    blast.shockwaves = cells.map(([r, c]) => [r, c, playerId]);
+  }
+  return [flash, ...rest];
+}
+
+/** Animation phases for Decay: the faded 1s turn grey and shrink away. event: from Game.decayTiles. */
+export function buildDecayPhases(event) {
+  const fade = new Phase(theme.DECAY_DURATION, event.before.owners, event.before.dots, { fading: event.cells });
+  fade.sound = { kind: "decay" };
+  return [fade, new Phase(0.08, event.after.owners, event.after.dots)];
 }
 
 /**

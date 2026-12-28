@@ -1,5 +1,6 @@
 /** Minimal immediate-mode widgets for the menus: buttons, steppers, an option picker and a code entry box. */
 import { LeaveGame, centredRect, contains, drawText, fillRoundRect, strokeRoundRect, textWidth, fillBackground } from "./screen.js";
+import * as sound from "./sound.js";
 import * as theme from "./theme.js";
 
 const CENTRE_X = theme.CENTRE_X;
@@ -18,22 +19,120 @@ export class Ui {
     this.clicks = [];
     this.mouse = { x: -1, y: -1 };
     this.hand = false;
+    this.tooltip = null; // { text, anchor: rect }: drawn on top of everything at the end of the frame
   }
 
   /** Starts a frame: reads input (Esc throws LeaveGame unless backOnEscape is off) and clears the screen. */
   begin({ backOnEscape = true, keyboard = false } = {}) {
     this.screen.setKeyboard(keyboard);
+    this.screen.setLeftPanel(0); // menus have neither the Stats nor the Powerups panel
+    this.screen.setRightPanel(0);
+    sound.menuMusic(true);
     this.events = this.screen.takeEvents();
     if (backOnEscape && this.events.some((e) => e.type === "key" && e.key === "Escape")) throw new LeaveGame();
     this.clicks = this.events.filter((e) => e.type === "click");
     this.mouse = this.screen.mouse;
     this.hand = false;
+    this.tooltip = null;
     fillBackground(this.ctx, theme.BACKGROUND);
   }
 
+  /** A copy of what is on the canvas now, to draw behind a popup (see backdrop). */
+  snapshot() {
+    const copy = document.createElement("canvas");
+    copy.width = this.ctx.canvas.width;
+    copy.height = this.ctx.canvas.height;
+    copy.getContext("2d").drawImage(this.ctx.canvas, 0, 0);
+    return copy;
+  }
+
+  /** Draws a snapshot (the screen a popup opened over), dimmed. */
+  backdrop(snapshot) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(snapshot, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.restore();
+    fillBackground(ctx, theme.OVERLAY);
+  }
+
   async end() {
+    if (this.tooltip) this.drawTooltip(this.tooltip.text, this.tooltip.anchor);
     this.screen.setCursor(this.hand);
     await this.screen.nextFrame();
+  }
+
+  /** Lines of text wrapped to a width. */
+  wrapLines(text, f, width) {
+    const lines = [];
+    let line = "";
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      const trial = line ? `${line} ${word}` : word;
+      if (this.textWidth(trial, f) > width && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = trial;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  /** A small box of text above the anchor rect (below it when there is no room above). */
+  drawTooltip(text, anchor) {
+    const f = this.smallFont;
+    const pad = 10;
+    const lines = this.wrapLines(text, f, 240);
+    const lineH = theme.lineSize(f);
+    const w = Math.max(...lines.map((l) => this.textWidth(l, f))) + 2 * pad;
+    const h = lines.length * lineH + 2 * pad;
+    const x = Math.min(Math.max(8, anchor.x + anchor.w / 2 - w / 2), theme.WIDTH - 8 - w);
+    let y = anchor.y - h - 6;
+    if (y < 8) y = anchor.y + anchor.h + 6;
+    const rect = { x, y, w, h };
+    fillRoundRect(this.ctx, rect, theme.BUTTON_RADIUS, theme.BACKGROUND);
+    strokeRoundRect(this.ctx, rect, theme.BUTTON_RADIUS, theme.TEXT, 2);
+    lines.forEach((line, i) => this.text(line, f, theme.TEXT, [x + w / 2, y + pad + lineH * (i + 0.5)]));
+  }
+
+  /** The width a checkbox takes (box, gap and label). */
+  checkboxWidth(label) {
+    return 22 + 8 + this.textWidth(label, this.bodyFont);
+  }
+
+  /**
+   * A tick box with its label, its left edge at x. Hovering shows `description` as a tooltip. Returns whether it is
+   * ticked after this frame's clicks.
+   */
+  checkbox(label, checked, [x, y], description = null, enabled = true) {
+    const size = 22;
+    const hit = { x: x - 6, y: y - 18, w: this.checkboxWidth(label) + 12, h: 36 };
+    const hovered = contains(hit, this.mouse.x, this.mouse.y);
+    const box = { x, y: y - size / 2, w: size, h: size };
+    const colour = enabled ? theme.TEXT : theme.DISABLED;
+    if (hovered && enabled) fillRoundRect(this.ctx, hit, theme.BUTTON_RADIUS, theme.TILE);
+    if (checked) {
+      fillRoundRect(this.ctx, box, 5, colour);
+      const ctx = this.ctx;
+      ctx.beginPath();
+      ctx.moveTo(x + 5, y);
+      ctx.lineTo(x + 9.5, y + 4.5);
+      ctx.lineTo(x + 17, y - 4.5);
+      ctx.strokeStyle = theme.BACKGROUND;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    } else {
+      strokeRoundRect(this.ctx, box, 5, colour, 2);
+    }
+    const labelW = this.textWidth(label, this.bodyFont);
+    this.text(label, this.bodyFont, colour, [x + size + 8 + labelW / 2, y]);
+    if (hovered && description) this.tooltip = { text: description, anchor: hit };
+    if (!enabled) return checked;
+    this.hand ||= hovered;
+    return this.clicks.some((c) => contains(hit, c.x, c.y)) ? !checked : checked;
   }
 
   text(text, f, colour, [x, y]) {

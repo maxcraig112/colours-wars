@@ -22,7 +22,15 @@ const MAX_BOT_DEPTH = 10;
 const BOT_KEY_PATTERN = /^[a-z0-9_-]{1,24}$/;
 const MAX_NAME_LENGTH = 16;
 const PLAYER_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
-const MODES = ["classic", "obstacles"]; // keep in step with web/js/modes.js
+// Game settings, in order (keep in step with SETTINGS in web/js/modes.js). A mode is "classic" (none on) or the
+// settings that are on, in this order, joined by commas: "obstacles,decay".
+const SETTINGS = ["obstacles", "fuse", "decay", "powerups"];
+
+function isValidMode(mode: string): boolean {
+  if (mode === "classic") return true;
+  const parts = mode.split(",");
+  return parts.every((p, i) => SETTINGS.includes(p) && (i === 0 || SETTINGS.indexOf(parts[i - 1]) < SETTINGS.indexOf(p)));
+}
 
 type Message = Record<string, unknown> & { type: string };
 
@@ -116,7 +124,7 @@ export class Room extends DurableObject<Env> {
         return reject(`Players must be between ${MIN_PLAYERS} and ${MAX_PLAYERS}.`);
       }
       const mode = url.searchParams.get("mode") ?? "classic";
-      if (!MODES.includes(mode)) return reject("Unknown game mode.");
+      if (!isValidMode(mode)) return reject("Unknown game settings.");
       meta = {
         code: url.searchParams.get("code") ?? "",
         size,
@@ -245,7 +253,7 @@ export class Room extends DurableObject<Env> {
       await this.ctx.storage.put("log", []);
       this.broadcast(members, this.lobby(meta, members));
     } else if (message.type === "set_mode") {
-      if (seat !== meta.hostSeat || meta.started || typeof message.mode !== "string" || !MODES.includes(message.mode)) {
+      if (seat !== meta.hostSeat || meta.started || typeof message.mode !== "string" || !isValidMode(message.mode)) {
         return;
       }
       meta.mode = message.mode;
@@ -263,7 +271,9 @@ export class Room extends DurableObject<Env> {
       await this.hostSeatChange(meta, members, seat, message);
     } else if (message.type === "move" && meta.started) {
       const [turn, row, col] = [message.turn, message.row, message.col].map(Number);
-      if (![turn, row, col].every(Number.isInteger)) {
+      // use: a powerup (see web/js/powerups.js); the clients check whether it can be used
+      const use = message.use === undefined ? null : Number(message.use);
+      if (![turn, row, col].every(Number.isInteger) || (use !== null && !(Number.isInteger(use) && use >= 1 && use <= 16))) {
         this.send(ws, { type: "error", message: "Malformed move." });
         return;
       }
@@ -278,7 +288,8 @@ export class Room extends DurableObject<Env> {
         }
         mover = message.seat as number;
       }
-      const event = { type: "move", seat: mover, turn, row, col };
+      const event: Record<string, unknown> = { type: "move", seat: mover, turn, row, col };
+      if (use !== null) event.use = use;
       await this.appendLog(event);
       this.broadcast(members, event);
     }

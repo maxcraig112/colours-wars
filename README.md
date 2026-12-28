@@ -41,3 +41,10 @@ The relay's hostname (`colour-wars-relay.maxcraig.me`) is managed by Terraform i
 - After that, add a dot to one of your own cells each turn.
 - A cell with 4 dots bursts, sending a dot to each orthogonal neighbour and turning it your colour. Bursts chain.
 - Wipe every other player off the board to win.
+
+Settings (tick any combination; none is the classic game): **Obstacles** adds blocked tiles. **Fuse** gives each
+of your 3s a 5% chance to burst by itself at the start of your turn. **Decay** gives each of your 1s a 5% chance to
+fade away at the start of your turn. **Powerups** may appear on empty tiles (5% chance a turn): own the tile to keep the
+powerup, then click it in the panel on the right on any of your turns (you still get your move). Free 1 places a 1
+on an empty tile you pick, Skip makes the next player miss a turn, Vanish removes another player's tile of your
+choice, and the rare Detonate bursts a random 3 of another player in your colour.

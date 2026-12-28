@@ -8,6 +8,8 @@
  *   {"type": "start"}                                host only; starts (or restarts) with everyone connected
  *   {"type": "move", "turn": 7, "row": 2, "col": 3}
  *   {"type": "move", "turn": 8, "row": 0, "col": 1, "seat": 3}    host only: a move for a bot seat
+ *   {"type": "move", "turn": 7, "row": 2, "col": 3, "use": 3}     using powerup 3 (on that tile; -1, -1 for none):
+ *                                                                  it is still the same turn afterwards
  *   {"type": "move", ..., "seat": 2, "timeout": true}             host only: a random move for a player whose
  *        20 second turn ran out (the host's clock decides)
  *   {"type": "add_bot", "seat": 3, "agent": "cell", "depth": 3}   host, lobby only
@@ -110,9 +112,10 @@ export const kick = (seat) => ({ type: "kick", seat });
 
 export const TURN_SECONDS = 20;
 
-export function move(turn, row, col, seat = null, timeout = false) {
+export function move(turn, row, col, seat = null, timeout = false, use = null) {
   const message = { type: "move", turn, row, col };
   if (seat !== null && seat !== undefined) message.seat = seat;
   if (timeout) message.timeout = true;
+  if (use) message.use = use;
   return message;
 }

@@ -1,4 +1,5 @@
-import { scaleAt } from "./animation.js";
+import { cellKey, scaleAt } from "./animation.js";
+import { drawPowerup } from "./powerups.js";
 import {
   centredRect,
   contains,
@@ -53,6 +54,9 @@ const DOT_LAYOUTS = {
   ],
 };
 
+/** The id of Testing's Obstacle entry in the row under the board (player ids are 1 and up). */
+export const OBSTACLE_ID = "obstacle";
+
 /**
  * Fits a rows x cols board into the fixed window: tiles shrink as the board grows (4x4 up to 10x10 in games, any
  * shape in Testing). size is the number of rows.
@@ -104,6 +108,15 @@ export class Layout {
     return contains(this.exitRect(), x, y);
   }
 
+  /** The Stats button, right of Exit. */
+  statsRect() {
+    return { x: 86, y: 10, w: 64, h: 28 };
+  }
+
+  overStats(x, y) {
+    return contains(this.statsRect(), x, y);
+  }
+
   soundRect() {
     return { x: theme.WIDTH - 14 - 76, y: 10, w: 76, h: 28 };
   }
@@ -132,23 +145,35 @@ export class Renderer {
 
   /**
    * owners / dots: flat row-major arrays. highlightId: whose tiles get tinted. hover: [row, col] or null.
-   * scores: [[playerId, tiles]]. winner: [playerId, name] or null.
+   * scores: [[playerId, orbs, name]]. winner: [playerId, name] or null.
    */
   draw(ctx, owners, dots, phase, t, highlightId, hover, scores, winner, status = null, hint = "click to play again",
     muted = false) {
     const { size: rows, cols } = this.layout;
     fillBackground(ctx, theme.BACKGROUND);
     const scales = phase ? phase.scales(t) : new Map();
+    const flashOn = phase ? phase.flashOn(t) : null;
+    const fading = phase ? phase.fadingKeys() : null;
 
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) this.drawTile(ctx, row, col, owners[row * cols + col], highlightId, hover);
+    }
+    if (this.items) {
+      // powerups on empty tiles (this.items: the view's copy, set each frame)
+      const pulse = (performance.now() / 1400) % 1;
+      for (let i = 0; i < this.items.length; i++) {
+        if (!this.items[i] || owners[i]) continue;
+        const [x, y] = this.layout.cellCentre(Math.floor(i / cols), i % cols);
+        drawPowerup(ctx, this.items[i], x, y, this.layout.tile, pulse);
+      }
     }
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
         const owner = owners[row * cols + col];
         if (owner) {
           const [x, y] = this.layout.cellCentre(row, col);
-          this.drawPiece(ctx, x, y, owner, dots[row * cols + col], scaleAt(scales, row, col));
+          const look = flashOn?.has(cellKey(row, col)) ? "flash" : fading?.has(cellKey(row, col)) ? "decay" : null;
+          this.drawPiece(ctx, x, y, owner, dots[row * cols + col], scaleAt(scales, row, col), look);
         }
       }
     }
@@ -157,10 +182,12 @@ export class Renderer {
         const [x, y] = this.layout.cellCentre(rowF, colF);
         this.drawPiece(ctx, x, y, owner, count, count === 1 ? 0.55 : 0.75);
       }
+      for (const [row, col, owner, progress] of phase.rings(t)) this.drawBlast(ctx, row, col, owner, progress);
     }
 
     this.drawScores(ctx, scores);
     this.drawExitButton(ctx);
+    if (this.statsButton) this.drawStatsButton(ctx);
     this.drawSoundButton(ctx, muted);
     if (status && !winner) drawText(ctx, status, this.statusFont, theme.TEXT, theme.WIDTH / 2, this.layout.top / 2);
     if (winner) this.drawWinner(ctx, winner[0], winner[1], hint);
@@ -187,18 +214,43 @@ export class Renderer {
     return this.away?.has(id) ? theme.AWAY_COLOUR : theme.PLAYER_COLOURS[id];
   }
 
-  drawPiece(ctx, x, y, owner, dots, scale) {
+  /**
+   * look: null, "flash" (a lit fuse's white blink: a white piece with dots in the player's colour) or "decay"
+   * (a fading 1, drawn grey).
+   */
+  drawPiece(ctx, x, y, owner, dots, scale, look = null) {
     if (scale <= 0.01) return;
     const tile = this.layout.tile;
-    fillCircle(ctx, x, y, tile * theme.PIECE_RADIUS * scale, this.colourOf(owner));
+    const flashing = look === "flash";
+    const body = flashing ? theme.FLASH : look === "decay" ? theme.AWAY_COLOUR : this.colourOf(owner);
+    const dotColour = flashing ? this.colourOf(owner) : theme.DOT;
+    if (flashing) fillCircle(ctx, x, y, tile * (theme.PIECE_RADIUS + 0.06) * scale, this.colourOf(owner));
+    fillCircle(ctx, x, y, tile * theme.PIECE_RADIUS * scale, body);
     const layout = DOT_LAYOUTS[dots];
     if (!layout) {
-      drawText(ctx, String(dots), theme.font(Math.max(1, this.pieceSize * scale), true), theme.DOT, x, y);
+      drawText(ctx, String(dots), theme.font(Math.max(1, this.pieceSize * scale), true), dotColour, x, y);
       return;
     }
     const spread = tile * theme.DOT_SPREAD * scale;
     const dotRadius = tile * theme.DOT_RADIUS * scale;
-    for (const [dx, dy] of layout) fillCircle(ctx, x + dx * spread, y + dy * spread, dotRadius, theme.DOT);
+    for (const [dx, dy] of layout) fillCircle(ctx, x + dx * spread, y + dy * spread, dotRadius, dotColour);
+  }
+
+  /** A fuse's blast: a white flash that fades and a ring in the player's colour spreading over the neighbours. */
+  drawBlast(ctx, row, col, owner, progress) {
+    const [x, y] = this.layout.cellCentre(row, col);
+    const tile = this.layout.tile;
+    const fade = 1 - progress;
+    ctx.save();
+    ctx.globalAlpha = fade * fade * 0.9;
+    fillCircle(ctx, x, y, tile * (0.35 + 0.45 * progress), theme.FLASH);
+    ctx.globalAlpha = fade;
+    ctx.beginPath();
+    ctx.arc(x, y, tile * (0.4 + 1.3 * Math.sqrt(progress)), 0, Math.PI * 2);
+    ctx.strokeStyle = this.colourOf(owner);
+    ctx.lineWidth = Math.max(2, tile * 0.12 * fade);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** One row under the board: per player a coloured dot, their name and tile count, centred. */
@@ -207,15 +259,20 @@ export class Renderer {
     const gap = 8;
     const nameGap = 6;
     const spacing = 28;
-    // names are shortened (with an ellipsis) so four of them still fit across the window
-    const nameRoom = (theme.WIDTH - 40) / scores.length - (2 * dot + gap + nameGap + spacing + 30);
-    const labels = scores.map(([id, count, name = ""]) => {
-      const short = fitText(ctx, name, this.scoreNameFont, nameRoom);
-      const nameW = short ? textWidth(ctx, short, this.scoreNameFont) + nameGap : 0;
-      const countW = textWidth(ctx, String(count), this.scoreFont);
-      return { id, short, nameW, count: String(count), countW };
-    });
-    const total = labels.reduce((sum, l) => sum + 2 * dot + gap + l.nameW + l.countW, 0) + spacing * (labels.length - 1);
+    // names are shortened (with an ellipsis) when they would not all fit across the window
+    const measure = (nameRoom) =>
+      scores.map(([id, count, name = ""]) => {
+        const short = fitText(ctx, name, this.scoreNameFont, nameRoom);
+        const nameW = short ? textWidth(ctx, short, this.scoreNameFont) + nameGap : 0;
+        const countW = textWidth(ctx, String(count), this.scoreFont);
+        return { id, short, nameW, count: String(count), countW };
+      });
+    const width = (ls) => ls.reduce((sum, l) => sum + 2 * dot + gap + l.nameW + l.countW, 0) + spacing * (ls.length - 1);
+    let labels = measure(Infinity);
+    if (width(labels) > theme.WIDTH - 40) {
+      labels = measure((theme.WIDTH - 40) / scores.length - (2 * dot + gap + nameGap + spacing + 30));
+    }
+    const total = width(labels);
     let x = (theme.WIDTH - total) / 2;
     const { top, boardH, height } = this.layout;
     const y = top + boardH + (height - top - boardH) / 2;
@@ -223,8 +280,12 @@ export class Renderer {
     for (const l of labels) {
       const rect = { x: x - 8, y: y - 16, w: 2 * dot + gap + l.nameW + l.countW + 16, h: 32 };
       this.scoreRects.push({ id: l.id, rect });
-      if (l.id === this.selectedId) strokeRoundRect(ctx, rect, theme.BUTTON_RADIUS, this.colourOf(l.id), 3);
-      fillCircle(ctx, x + dot, y, dot, this.colourOf(l.id));
+      const obstacle = l.id === OBSTACLE_ID;
+      if (l.id === this.selectedId) {
+        strokeRoundRect(ctx, rect, theme.BUTTON_RADIUS, obstacle ? theme.BLOCKED_INNER : this.colourOf(l.id), 3);
+      }
+      if (obstacle) fillRoundRect(ctx, { x, y: y - dot, w: 2 * dot, h: 2 * dot }, 4, theme.BLOCKED);
+      else fillCircle(ctx, x + dot, y, dot, this.colourOf(l.id));
       x += 2 * dot + gap;
       if (l.short) {
         const colour = this.away?.has(l.id) ? theme.MUTED_TEXT : theme.TEXT;
@@ -240,6 +301,15 @@ export class Renderer {
     const rect = this.layout.exitRect();
     strokeRoundRect(ctx, rect, theme.BUTTON_RADIUS, theme.TEXT, 2);
     drawText(ctx, "Exit", this.exitFont, theme.TEXT, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  }
+
+  /** Filled while the Stats panel is open, outlined when it is closed. */
+  drawStatsButton(ctx) {
+    const rect = this.layout.statsRect();
+    if (this.statsOn) fillRoundRect(ctx, rect, theme.BUTTON_RADIUS, theme.TEXT);
+    else strokeRoundRect(ctx, rect, theme.BUTTON_RADIUS, theme.TEXT, 2);
+    drawText(ctx, "Stats", this.exitFont, this.statsOn ? theme.BACKGROUND : theme.TEXT, rect.x + rect.w / 2,
+      rect.y + rect.h / 2);
   }
 
   drawSoundButton(ctx, muted) {

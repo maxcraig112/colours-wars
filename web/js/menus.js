@@ -1,9 +1,10 @@
 /** Menu screens. Each is an async function that returns the player's choice, or throws LeaveGame on Back / Esc. */
 import { allEntries } from "./agents.js";
 import { MAX_SIZE, MIN_SIZE } from "./constants.js";
-import { MODES, modeIndex } from "./modes.js";
+import { SETTINGS, hasSetting, modeName, modeSettings, withSetting } from "./modes.js";
 import * as protocol from "./protocol.js";
-import { LeaveGame, centredRect, contains, strokeRoundRect } from "./screen.js";
+import { LeaveGame, centredRect, contains, fillRoundRect, strokeRoundRect } from "./screen.js";
+import * as sound from "./sound.js";
 import * as theme from "./theme.js";
 import { TextBox } from "./ui.js";
 
@@ -38,6 +39,8 @@ export async function mainMenu(ui, attract = null) {
   for (;;) {
     ui.begin({ backOnEscape: false });
     attract?.draw(ui.ctx, ui.screen.view);
+    // music on / off (the same setting as the Sound button in games)
+    if (ui.button(sound.isMuted() ? "Muted" : "Sound", [theme.WIDTH - 14 - 45, 26], 90, 32)) sound.toggleMuted();
     const title = ui.text("Colour Wars", ui.titleFont, theme.TEXT, [CENTRE_X, 190]);
     // a hidden way into Testing: click the C of the title
     const c = { x: title.x, y: title.y, w: ui.textWidth("C", ui.titleFont), h: title.h };
@@ -63,19 +66,58 @@ export async function singleplayerSetup(ui, settings) {
       entry.takesDepth ? String(settings.depth) : "-", entry.takesDepth);
     settings.opponents = ui.stepper("Opponents", settings.opponents, 1, protocol.MAX_PLAYERS - 1, 310);
     settings.size = ui.stepper("Grid size", settings.size, MIN_SIZE, MAX_SIZE, 362, sizeLabel(settings.size));
-    settings.mode = modeRow(ui, settings.mode, 414);
+    const openSettings = settingsButton(ui, settings.mode, 414);
     if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
     if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, true, true)) {
       settings.agentKey = entry.key;
       return settings;
     }
     await ui.end();
+    if (openSettings) settings.mode = await settingsPopup(ui, settings.mode);
   }
 }
 
-/** The game mode row (Classic / Obstacles ...). Returns the chosen mode's key. */
-export function modeRow(ui, mode, y, enabled = true) {
-  return MODES[ui.choice("Mode", MODES.map((m) => m.name), modeIndex(mode), y, enabled)].key;
+/**
+ * The game settings row: "Settings" and a button naming what is on. Returns true when the button is clicked; the
+ * screen then opens settingsPopup after its frame.
+ */
+export function settingsButton(ui, mode, y, enabled = true) {
+  ui.text("Settings", ui.bodyFont, enabled ? theme.TEXT : theme.DISABLED, [CENTRE_X - 130, y]);
+  const width = 194;
+  let label = modeName(mode);
+  if (ui.textWidth(label, ui.buttonFont) > width - 24) label = `${modeSettings(mode).length} on`;
+  return ui.button(label, [CENTRE_X + 125, y], width, 40, enabled);
+}
+
+/**
+ * A popup over the current screen: the settings as a list of tick boxes (each described on hover) and Close.
+ * Close, Esc or a click outside the panel closes it. Returns the mode as left.
+ */
+export async function settingsPopup(ui, mode) {
+  const behind = ui.snapshot();
+  const rowGap = 52;
+  const panel = centredRect(CENTRE_X, theme.HEIGHT / 2, 360, 150 + SETTINGS.length * rowGap);
+  for (;;) {
+    try {
+      ui.begin();
+    } catch (error) {
+      if (error instanceof LeaveGame) return mode; // Esc
+      throw error;
+    }
+    ui.backdrop(behind);
+    fillRoundRect(ui.ctx, panel, theme.BUTTON_RADIUS, theme.BACKGROUND);
+    strokeRoundRect(ui.ctx, panel, theme.BUTTON_RADIUS, theme.TEXT, 2);
+    ui.text("Settings", ui.headingFont, theme.TEXT, [CENTRE_X, panel.y + 40]);
+    SETTINGS.forEach((setting, i) => {
+      const y = panel.y + 96 + i * rowGap;
+      const on = ui.checkbox(setting.name, hasSetting(mode, setting.key), [panel.x + 48, y], setting.description);
+      mode = withSetting(mode, setting.key, on);
+    });
+    const closed = ui.button("Close", [CENTRE_X, panel.y + panel.h - 42], 180, 44, true, true);
+    const outside = ui.clicks.some((c) => !contains(panel, c.x, c.y));
+    if (closed || outside) return mode;
+    await ui.end();
+  }
 }
 
 /** Returns "local" (everyone on this device) or "online". */
@@ -97,11 +139,11 @@ export async function localSetup(ui, settings) {
     ui.title("Local play");
     settings.players = ui.stepper("Players", settings.players, protocol.MIN_PLAYERS, protocol.MAX_PLAYERS, 200);
     settings.size = ui.stepper("Grid size", settings.size, MIN_SIZE, MAX_SIZE, 270, sizeLabel(settings.size));
-    settings.mode = modeRow(ui, settings.mode, 340);
-    ui.wrapped(MODES[modeIndex(settings.mode)].description, ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 400);
+    const openSettings = settingsButton(ui, settings.mode, 340);
     if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
     if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, true, true)) return settings;
     await ui.end();
+    if (openSettings) settings.mode = await settingsPopup(ui, settings.mode);
   }
 }
 
@@ -139,10 +181,10 @@ export async function testingSetup(ui, settings) {
     ui.text(valid ? "rows x columns" : `each side ${TESTING_MIN_SIDE} to ${TESTING_MAX_SIDE}`, ui.smallFont,
       theme.MUTED_TEXT, [CENTRE_X + 125, 284]);
 
-    settings.mode = modeRow(ui, settings.mode, 330);
+    const openSettings = settingsButton(ui, settings.mode, 330);
     ui.wrapped("Pick a colour under the board, click a tile to add a dot and right-click to take one away. " +
-      "Play starts the game from there, with the picked colour moving first.",
-    ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 440);
+      "Pick Obstacle to block tiles. Play starts the game from there, with the picked colour moving first.",
+    ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 460);
     if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
     if (ui.button("Start", [CENTRE_X + 120, 500], 200, 48, valid, true) || (submitted && valid)) {
       settings.rows = rows;
@@ -150,6 +192,7 @@ export async function testingSetup(ui, settings) {
       return settings;
     }
     await ui.end();
+    if (openSettings) settings.mode = await settingsPopup(ui, settings.mode);
   }
 }
 
@@ -171,11 +214,11 @@ export async function hostSetup(ui, settings) {
     ui.title("Host a game");
     settings.size = ui.stepper("Grid size", settings.size, MIN_SIZE, MAX_SIZE, 200, sizeLabel(settings.size));
     settings.maxPlayers = ui.stepper("Players", settings.maxPlayers, protocol.MIN_PLAYERS, protocol.MAX_PLAYERS, 270);
-    settings.mode = modeRow(ui, settings.mode, 340);
-    ui.wrapped(MODES[modeIndex(settings.mode)].description, ui.smallFont, theme.MUTED_TEXT, CENTRE_X, 390, 400);
+    const openSettings = settingsButton(ui, settings.mode, 340);
     if (ui.button("Back", [CENTRE_X - 120, 500], 200)) throw new LeaveGame();
     if (ui.button("Create room", [CENTRE_X + 120, 500], 200, 48, true, true)) return settings;
     await ui.end();
+    if (openSettings) settings.mode = await settingsPopup(ui, settings.mode);
   }
 }
 

@@ -144,6 +144,16 @@ export class OnlineSession {
     const seat = message.seat;
     if (!game || game.isOver()) return null;
     const move = [message.row, message.col];
+    if (message.use) {
+      // a powerup: the same turn carries on afterwards
+      const target = message.row >= 0 ? move : null;
+      if (message.turn !== game.turn || game.currentPlayer.id !== seat || !game.canUsePowerup(message.use, target)) {
+        if (seat === this.pendingSeat) this.pendingSeat = null;
+        return null;
+      }
+      this.pendingSeat = null;
+      return { kind: "use", record: game.usePowerup(message.use, target), seat };
+    }
     if (message.turn !== game.turn || game.currentPlayer.id !== seat || !game.isLegal(move)) {
       if (seat === this.pendingSeat) this.pendingSeat = null;
       return null; // every client rejects the same stale/invalid move, so boards stay in sync
@@ -156,5 +166,12 @@ export class OnlineSession {
   moveMessage(move, seat = null, timeout = false) {
     this.pendingSeat = seat ?? this.seat;
     return protocol.move(this.game.turn, move[0], move[1], seat, timeout);
+  }
+
+  /** Using a powerup (target [row, col] or null), ours or (host only) a bot seat's. */
+  useMessage(id, target, seat = null) {
+    this.pendingSeat = seat ?? this.seat;
+    const [row, col] = target ?? [-1, -1];
+    return protocol.move(this.game.turn, row, col, seat, false, id);
   }
 }

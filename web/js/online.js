@@ -3,8 +3,8 @@ import { findEntry } from "./agents.js";
 import { chooseBotMove } from "./bots.js";
 import { seatName } from "./constants.js";
 import { GameView } from "./graphics.js";
-import { botChoice as defaultBotChoice, botPicker, modeRow, nameSetup, sizeLabel } from "./menus.js";
-import { findMode } from "./modes.js";
+import { botChoice as defaultBotChoice, botPicker, nameSetup, settingsButton, settingsPopup, sizeLabel } from "./menus.js";
+import { modeName } from "./modes.js";
 import { saveName, savedName } from "./profile.js";
 import * as protocol from "./protocol.js";
 import { LeaveGame, centredRect, fillCircle, fillRoundRect, strokeRoundRect } from "./screen.js";
@@ -70,6 +70,7 @@ async function lobby(ui, connection, session, botChoice) {
   for (;;) {
     let addBotSeat = null;
     let rename = false;
+    let openSettings = false;
     for (const event of drain(connection, session)) if (event.kind === "start") return;
     if (!sentName && session.seat !== null && connection.status === "open") {
       sentName = true;
@@ -92,13 +93,9 @@ async function lobby(ui, connection, session, botChoice) {
         if (action === "rename") rename = true;
       }
       if (session.isHost) {
-        const mode = modeRow(ui, session.mode, 418);
-        if (mode !== session.mode) {
-          session.mode = mode; // shown straight away; the relay's lobby message confirms it
-          connection.send(protocol.setMode(mode));
-        }
+        openSettings = settingsButton(ui, session.mode, 418);
       } else {
-        ui.text(`Mode: ${findMode(session.mode).name}`, ui.bodyFont, theme.TEXT, [CENTRE_X, 418]);
+        ui.text(`Settings: ${modeName(session.mode)}`, ui.bodyFont, theme.TEXT, [CENTRE_X, 418]);
       }
       let hint;
       if (session.isHost) {
@@ -112,6 +109,13 @@ async function lobby(ui, connection, session, botChoice) {
     }
     if (ui.button("Leave", [session.isHost ? CENTRE_X - 120 : CENTRE_X, 500], 200)) throw new LeaveGame();
     await ui.end();
+    if (openSettings) {
+      const mode = await settingsPopup(ui, session.mode);
+      if (mode !== session.mode) {
+        session.mode = mode; // shown straight away; the relay's lobby message confirms it
+        connection.send(protocol.setMode(mode));
+      }
+    }
     if (rename) {
       try {
         const name = await nameSetup(ui, session.names.get(session.seat) ?? savedName());
@@ -254,6 +258,9 @@ async function play(connection, session, view) {
       if (event.kind === "move" && session.game === game) {
         view.status = null;
         await view.animateMove(game, event.record);
+      } else if (event.kind === "use" && session.game === game) {
+        view.status = null;
+        await view.animateUse(game, event.record);
       }
     }
     if (game.isOver()) break;
@@ -275,6 +282,12 @@ async function play(connection, session, view) {
     const botSeat = session.botToMove;
     if (botSeat !== null) {
       // we are the host: think for the bot, then send its move like anyone else's
+      const use = game.botPowerupUse(); // bots use their powerups first, one message each
+      if (use) {
+        await view.waitForAgent(game);
+        connection.send(session.useMessage(use.id, use.target, botSeat));
+        continue;
+      }
       const { key, depth } = botSettings(session, botSeat);
       let move = null;
       let failure = null;
@@ -289,15 +302,15 @@ async function play(connection, session, view) {
       continue;
     }
 
-    let legal = null;
-    if (session.myTurn) legal = new Set(game.legalMoves().map(([r, c]) => `${r},${c}`));
-    for (const event of await view.tick(game, legal)) {
-      if (!legal || event.type !== "click") continue;
-      const cell = view.layout.cellAt(event.x, event.y);
-      if (cell && legal.has(`${cell[0]},${cell[1]}`)) {
-        connection.send(session.moveMessage(cell));
-        legal = null;
-      }
+    const me = session.myTurn ? game.currentPlayer : null;
+    view.activeId = me ? me.id : null;
+    if (!me) view.armed = null;
+    for (const event of await view.tick(game, me ? view.choosable(game, me) : null)) {
+      if (!me || event.type !== "click" || session.pendingMove) continue;
+      const action = view.actionFromClick(game, me, event);
+      if (action?.move) connection.send(session.moveMessage(action.move));
+      else if (action?.use) connection.send(session.useMessage(action.use, action.target));
+      if (action) break;
     }
   }
   view.status = null;

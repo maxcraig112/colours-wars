@@ -52,6 +52,10 @@ export const SWELL_DURATION = 0.12;
 export const FLY_DURATION = 0.22;
 export const LAND_DURATION = 0.14;
 export const AGENT_DELAY = 0.45;
+export const FUSE_FLASH_DURATION = 0.9; // Fuse mode: a lit 3 flashes this long before it bursts
+export const SHOCKWAVE_DURATION = 0.32;
+export const DECAY_DURATION = 0.6; // Decay setting: a 1 greys and shrinks away
+export const FLASH = "rgb(255, 255, 255)";
 
 /** A font description for the canvas: { size, bold, css }. */
 export function font(size, bold = false) {

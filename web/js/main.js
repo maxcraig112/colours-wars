@@ -12,6 +12,7 @@ import { joinDirect, runApp, runDirect, showError } from "./app.js";
 import { DEFAULT_SIZE, MAX_SIZE, MIN_SIZE } from "./constants.js";
 import { MAX_PLAYERS, MIN_PLAYERS, isValidCode, normaliseCode } from "./protocol.js";
 import { Screen } from "./screen.js";
+import { unlockWhenAllowed } from "./sound.js";
 
 function parseLineUp(params) {
   const players = params.get("players");
@@ -29,6 +30,7 @@ function parseLineUp(params) {
 }
 
 async function main() {
+  unlockWhenAllowed(); // menu music as soon as the browser allows sound
   const screen = new Screen(document.getElementById("game"), document.getElementById("keyboard"));
   const params = new URLSearchParams(window.location.search);
   try {
